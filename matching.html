@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Medical Prefix/Suffix Matching</title>
+<link rel="stylesheet" href="css/styles.css"/>
+</head>
+<body>
+  <main class="app" role="main" aria-labelledby="title">
+    <a href="index.html" class="home-link">Home</a>
+    <h1 id="title">Match combining forms to meanings</h1>
+    <p class="lead">Drag each term on the left and drop it onto the correct meaning on the right. Use Shuffle, Reset, or Check Answers.</p>
+
+    <div class="controls" role="toolbar" aria-label="controls">
+      <button id="shuffleBtn">Shuffle</button>
+      <button id="checkBtn" class="secondary">Check Answers</button>
+      <button id="resetBtn" class="ghost">Reset</button>
+    </div>
+
+    <div class="board" id="board">
+      <div class="col">
+        <div class="panel" aria-label="terms panel">
+          <strong>Terms</strong>
+          <div id="terms" class="list" tabindex="0" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="panel" aria-label="meanings panel">
+          <strong>Meanings</strong>
+          <div id="meanings" class="list" tabindex="0"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="result" id="result" aria-live="polite"></div>
+    <div class="legend">
+      <span class="swatch ok"></span> correct&nbsp;&nbsp;
+      <span class="swatch bad"></span> incorrect
+    </div>
+
+    <footer>Hints: You can drag with mouse or touch. Keyboard: focus a term, press Enter to "pick it up", focus a meaning and press Enter to drop.</footer>
+  </main>
+
+<script>
+/* Data: mapping term -> meaning (short single word used as key) */
+const pairs = [
+  {term: "arthr(o)", answer: "joint"},
+  {term: "axilla", answer: "armpit"},
+  {term: "brachi", answer: "arm"},
+  {term: "caud(o)", answer: "tail"},
+  {term: "carp(o)", answer: "wrist"},
+  {term: "cephal(o)", answer: "head"},
+  {term: "cost(o)", answer: "rib"},
+  {term: "cox(o)", answer: "hip"},
+  {term: "cubit", answer: "elbow"},
+  {term: "dent(o)", answer: "tooth"},
+  {term: "derm(o)", answer: "skin"},
+  {term: "dors(o)", answer: "back"},
+  {term: "glosso, linguo", answer: "tongue"},
+  {term: "glute", answer: "buttock"},
+  {term: "lumb(o)", answer: "lower back"},
+  {term: "mamm(o), mast(o)", answer: "breast"},
+  {term: "nas(o), rhin(o)", answer: "nose"},
+  {term: "oto", answer: "ear"},
+  {term: "pes, ped, pod", answer: "foot"},
+  {term: "plantar", answer: "sole"},
+  {term: "procto", answer: "rectum"}
+];
+
+let draggedId = null;
+let pickedTerm = null; // for keyboard pick/drop
+
+const termsContainer = document.getElementById('terms');
+const meaningsContainer = document.getElementById('meanings');
+const resultEl = document.getElementById('result');
+
+function mkId(prefix, i){ return prefix + '-' + i; }
+
+function shuffleArray(a){
+  for(let i=a.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [a[i],a[j]]=[a[j],a[i]];
+  }
+}
+
+function render(shuffle=true){
+  // Prepare lists
+  let items = pairs.map((p,i)=> ({...p, id: mkId('t',i)}));
+  let meanings = [...new Set(pairs.map(p=>p.answer))]; // unique answers
+  if(shuffle){ shuffleArray(items); shuffleArray(meanings); }
+
+  // Clear containers
+  termsContainer.innerHTML = '';
+  meaningsContainer.innerHTML = '';
+  resultEl.textContent='';
+
+  // render terms (draggables)
+  for(const it of items){
+    const d = document.createElement('div');
+    d.className='term';
+    d.draggable=true;
+    d.id=it.id;
+    d.textContent = it.term;
+    d.setAttribute('role','button');
+    d.setAttribute('tabindex','0');
+    d.dataset.answer = it.answer;
+    d.setAttribute('aria-grabbed','false');
+
+    d.addEventListener('dragstart', e=>{
+      draggedId = it.id;
+      e.dataTransfer.setData('text/plain', it.id);
+      e.dataTransfer.effectAllowed='move';
+      requestAnimationFrame(()=> d.setAttribute('aria-grabbed','true'));
+    });
+    d.addEventListener('dragend', e=>{
+      draggedId = null;
+      d.setAttribute('aria-grabbed','false');
+    });
+
+    // keyboard pick/drop
+    d.addEventListener('keydown', e=>{
+      if(e.key === 'Enter' || e.key === ' '){
+        e.preventDefault();
+        if(pickedTerm === null){
+          pickedTerm = it.id;
+          d.style.opacity = '0.6';
+          resultEl.textContent = 'Picked up: ' + it.term + '. Now focus a meaning and press Enter to drop.';
+        } else if(pickedTerm === it.id){
+          // deselect
+          pickedTerm = null;
+          d.style.opacity = '';
+          resultEl.textContent = '';
+        }
+      }
+    });
+
+    termsContainer.appendChild(d);
+  }
+
+  // render meanings (droptargets)
+  for(const m of meanings){
+    const box = document.createElement('div');
+    box.className = 'meaning';
+    box.setAttribute('tabindex','0');
+    box.dataset.meaning = m;
+    box.dataset.filled = 'false';
+    box.innerHTML = `<span>${m}</span><span class="drop-hint">Drop here</span>`;
+
+    // allow drop
+    box.addEventListener('dragover', e=>{
+      e.preventDefault(); e.dataTransfer.dropEffect='move';
+      box.style.borderColor = '#cfe1ff';
+    });
+    box.addEventListener('dragleave', e=>{
+      box.style.borderColor = '';
+    });
+    box.addEventListener('drop', e=>{
+      e.preventDefault();
+      box.style.borderColor = '';
+      const id = e.dataTransfer.getData('text/plain') || draggedId;
+      if(!id) return;
+      placeTermIntoBox(id, box);
+    });
+
+    // keyboard drop: if a term is picked, pressing Enter drops it here
+    box.addEventListener('keydown', e=>{
+      if((e.key === 'Enter' || e.key === ' ') && pickedTerm){
+        e.preventDefault();
+        placeTermIntoBox(pickedTerm, box);
+        // unpick term
+        const pickedEl = document.getElementById(pickedTerm);
+        if(pickedEl) pickedEl.style.opacity='';
+        pickedTerm = null;
+      }
+    });
+
+    meaningsContainer.appendChild(box);
+  }
+}
+
+// place a term element into a meaning box (or swap)
+function placeTermIntoBox(termId, box){
+  const termEl = document.getElementById(termId);
+  if(!termEl) return;
+  // If the term is already placed somewhere else, remove it first
+  // Remove any existing placed element inside the target
+  if(box.dataset.filled === 'true'){
+    // Unplace the existing one and move it back to terms column
+    const existing = box.querySelector('.placed');
+    if(existing){
+      termsContainer.appendChild(existing);
+      existing.className = 'term';
+      existing.draggable = true;
+      existing.addEventListener('dragstart', dragstartHandler);
+      existing.addEventListener('dragend', dragendHandler);
+    }
+  }
+
+  // If this term is already inside another meaning box, clear that box
+  const currentParent = termEl.parentElement;
+  if(currentParent && currentParent.classList.contains('meaning')){
+    currentParent.dataset.filled = 'false';
+    // restore style
+    const hint = currentParent.querySelector('.drop-hint');
+    if(hint) hint.style.display = '';
+  }
+
+  // Move termEl into box as a placed item
+  // Convert appearance
+  const placed = termEl.cloneNode(true);
+  placed.className = 'placed';
+  placed.id = termEl.id; // keep id
+  placed.draggable = true;
+  placed.setAttribute('aria-grabbed','false');
+
+  // When dragging a placed item, allow moving back out
+  placed.addEventListener('dragstart', e=>{
+    draggedId = placed.id;
+    e.dataTransfer.setData('text/plain', placed.id);
+    e.dataTransfer.effectAllowed='move';
+    placed.style.opacity='0.6';
+  });
+  placed.addEventListener('dragend', e=>{
+    draggedId = null;
+    placed.style.opacity='';
+  });
+
+  // keyboard: allow picking the placed item as well
+  placed.setAttribute('tabindex','0');
+  placed.addEventListener('keydown', e=>{
+    if(e.key === 'Enter' || e.key === ' '){
+      e.preventDefault();
+      // pick/unpick
+      if(pickedTerm === null){
+        pickedTerm = placed.id;
+        placed.style.opacity = '0.6';
+        resultEl.textContent = 'Picked up: ' + placed.textContent + '. Focus a meaning and press Enter to drop.';
+      } else if(pickedTerm === placed.id){
+        pickedTerm = null;
+        placed.style.opacity = '';
+        resultEl.textContent = '';
+      }
+    }
+  });
+
+  // remove original termEl from terms list (if still there)
+  if(termEl.parentElement === termsContainer){
+    termsContainer.removeChild(termEl);
+  } else if(termEl.parentElement && termEl.parentElement.classList.contains('meaning')){
+    termEl.parentElement.removeChild(termEl); // remove from old meaning
+    termEl.parentElement.dataset.filled = 'false';
+  }
+
+  // clear old content on box
+  box.querySelectorAll('.placed').forEach(n=>n.remove());
+  // hide hint
+  const hint = box.querySelector('.drop-hint');
+  if(hint) hint.style.display = 'none';
+
+  box.appendChild(placed);
+  box.dataset.filled = 'true';
+  box.classList.remove('correct','incorrect');
+  resultEl.textContent = '';
+}
+
+// helper drag handlers for restored items (used when swapping back)
+function dragstartHandler(e){
+  draggedId = this.id;
+  e.dataTransfer.setData('text/plain', this.id);
+  e.dataTransfer.effectAllowed='move';
+  this.setAttribute('aria-grabbed','true');
+}
+function dragendHandler(e){
+  draggedId = null;
+  this.setAttribute('aria-grabbed','false');
+}
+
+document.getElementById('shuffleBtn').addEventListener('click', ()=> render(true));
+document.getElementById('resetBtn').addEventListener('click', ()=> render(false));
+
+document.getElementById('checkBtn').addEventListener('click', checkAnswers);
+
+// initial render
+render(true);
+
+/* Checking answers */
+function checkAnswers(){
+  const boxes = Array.from(meaningsContainer.querySelectorAll('.meaning'));
+  let correct = 0;
+  let total = pairs.length; // all meanings present
+  boxes.forEach(box=>{
+    const placed = box.querySelector('.placed');
+    box.classList.remove('correct','incorrect');
+    if(!placed){
+      // empty -> incorrect
+      box.classList.add('incorrect');
+      return;
+    }
+    const given = placed.dataset.answer;
+    const expected = box.dataset.meaning;
+    if(given === expected){
+      box.classList.add('correct');
+      box.classList.remove('incorrect');
+      correct++;
+    } else {
+      box.classList.add('incorrect');
+      box.classList.remove('correct');
+    }
+  });
+
+  resultEl.textContent = `Score: ${correct} / ${total} matched correctly.`;
+}
+
+/* Make sure when a placed element is dropped onto a meaning it will move (support dropping placed -> different meaning) */
+meaningsContainer.addEventListener('drop', e=>{
+  e.preventDefault();
+});
+
+</script>
+</body>
+</html>
